@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<title>Librus FINAL BOSS 2.0</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<style>
+body { margin:0; font-family:Arial; background:#eef2f7; }
+.header { background:#1976d2; color:white; padding:15px; font-weight:bold; font-size:18px; }
+.layout { display:flex; }
+.sidebar { width:200px; background:#0d47a1; color:white; height:100vh; padding:10px; }
+.sidebar button { width:100%; padding:10px; margin:5px 0; background:none; border:none; color:white; text-align:left; cursor:pointer; }
+.content { flex:1; padding:15px; }
+.card { background:white; padding:15px; margin-bottom:10px; border-radius:10px; }
+.login { max-width:300px; margin:100px auto; background:white; padding:20px; border-radius:10px; }
+input, textarea { width:100%; padding:8px; margin:5px 0; }
+button.main { background:#1976d2; color:white; border:none; padding:10px; cursor:pointer; }
+.hidden { display:none; }
+
+/* Plan lekcji style Librus */
+.table-plan { border-collapse:collapse; width:100%; }
+.table-plan th { background:#1976d2; color:white; padding:5px; }
+.table-plan td { border:1px solid #ccc; text-align:center; padding:8px; }
+.weekend { background:#eee; color:#888; }
+</style>
+</head>
+<body>
+
+<div id="loginView" class="login">
+<h3>Logowanie</h3>
+<input id="login" placeholder="login">
+<input id="pass" type="password" placeholder="hasło">
+<button class="main" onclick="loginUser()">Zaloguj</button>
+</div>
+
+<div id="app" class="hidden">
+<div class="header">📘 Librus Synergia</div>
+<div class="layout">
+<div class="sidebar">
+<button onclick="openView('grades')">Oceny</button>
+<button onclick="openView('plan')">Plan</button>
+<button onclick="openView('calendar')">Kalendarz</button>
+<button onclick="openView('news')">Ogłoszenia</button>
+<button onclick="openView('msg')">Wiadomości <span id="notifDot" style="color:red;">●</span></button>
+<button onclick="openView('att')">Obecności</button>
+<button onclick="openView('admin')">Dyrektor</button>
+<button onclick="logout()">Wyloguj</button>
+</div>
+<div class="content" id="view"></div>
+</div>
+</div>
+
+<script>
+// USERS
+const users = {
+    maup:{pass:"2012", role:"uczen"},
+    maup2:{pass:"2010", role:"uczen"},
+    hagi:{pass:"2014", role:"uczen"},
+    pika:{pass:"2013", role:"uczen"},
+    chom:{pass:"2015", role:"uczen"},
+    nau1:{pass:"nau20", role:"nauczyciel"},
+    nau2:{pass:"nau30", role:"nauczyciel"},
+    nau3:{pass:"nau40", role:"nauczyciel"},
+    der1:{pass:"der10", role:"dyrektor"},
+    der2:{pass:"der20", role:"dyrektor"}
+};
+
+// DB
+let db = JSON.parse(localStorage.getItem("db")) || {
+    users:{},
+    news:[],
+    messages:[],
+    attendance:{},
+    calendar:{},
+    notifications:[]
+};
+
+let currentUser="";
+
+// LOGIN
+function loginUser(){
+    if(users[login.value] && users[login.value].pass===pass.value){
+        currentUser=login.value;
+        loginView.classList.add("hidden");
+        app.classList.remove("hidden");
+        openView("grades");
+        updateNotifications();
+    } else alert("Błąd logowania");
+}
+
+function logout(){ location.reload(); }
+
+// NAV
+function openView(v){
+    if(v==="grades") showGrades();
+    if(v==="plan") showPlan();
+    if(v==="calendar") showCalendar();
+    if(v==="news") showNews();
+    if(v==="msg") showMessages();
+    if(v==="att") showAttendance();
+    if(v==="admin") showAdmin();
+}
+
+// GRADES
+function showGrades(){
+    let role=users[currentUser].role;
+
+    if(role==="uczen"){
+        if(!db.users[currentUser]) db.users[currentUser]={grades:{}};
+        let data=db.users[currentUser].grades;
+        let html="<h3>Oceny</h3>";
+        for(let sub in data){
+            let arr=data[sub];
+            let avg=(arr.reduce((a,b)=>a+b,0)/arr.length).toFixed(2);
+            html+=`<div class="card"><b onclick='showChart("${sub}",${JSON.stringify(arr)})'>${sub}</b>
+            <table style="width:100%"><tr><td>${arr.join(", ")}</td><td>${avg}</td></tr></table></div>`;
+        }
+        view.innerHTML=html;
+    } else {
+        view.innerHTML=`<div class="card"><h3>Dodaj ocenę</h3>
+        <input id="student" placeholder="Login ucznia">
+        <input id="subject" placeholder="Przedmiot">
+        <input id="grade" placeholder="Ocena">
+        <button onclick="addGrade()">Dodaj</button></div>
+        <div class="card"><h3>Obecność</h3>
+        <input id="studentAtt" placeholder="Login ucznia">
+        <button onclick="markAttendance()">Obecny</button></div>`;
+    }
+}
+
+function addGrade(){
+    let s=document.getElementById("student").value;
+    let sub=document.getElementById("subject").value;
+    let g=Number(document.getElementById("grade").value);
+    if(!s || !sub || !g) return alert("Wypełnij wszystkie pola");
+    if(!db.users[s]) db.users[s]={grades:{}};
+    if(!db.users[s].grades[sub]) db.users[s].grades[sub]=[];
+    db.users[s].grades[sub].push(g);
+    db.notifications.push({to:s, read:false});
+    save(); alert("Dodano ocenę");
+}
+
+// CHART
+function showChart(sub, arr){
+    view.innerHTML=`<canvas id="chart"></canvas>`;
+    new Chart(document.getElementById("chart"),{
+        type:'line',
+        data:{labels:arr.map((_,i)=>i+1),datasets:[{label:sub,data:arr}]}
+    });
+}
+
+// PLAN - Tabela jak Librus
+function showPlan(){
+    const hours=["8:00","9:00","10:00","11:00","12:00"];
+    const plan={
+        "Pon":["Matematyka","Polski","Angielski","WF","Historia"],
+        "Wt":["Biologia","Matematyka","Geografia","WF","Plastyka"],
+        "Śr":["Polski","Angielski","Matematyka","Informatyka","WF"],
+        "Czw":["Historia","Matematyka","Fizyka","Angielski","Religia"],
+        "Pt":["Polski","WF","Plastyka","Biologia","Godz. wych."]
+    };
+    let html="<h3>Plan lekcji</h3>";
+    html+="<table class='table-plan'><tr><th>Godzina</th>";
+    Object.keys(plan).forEach(d=>html+=`<th>${d}</th>`);
+    html+="</tr>";
+    for(let i=0;i<5;i++){
+        html+=`<tr><td>${hours[i]}</td>`;
+        Object.keys(plan).forEach(d=>{
+            let val=plan[d][i];
+            html+=`<td>${val}</td>`;
+        });
+        html+="</tr>";
+    }
+    html+="</table>";
+    view.innerHTML=html;
+}
+
+// NEWS
+function showNews(){
+    let html="<h3>Ogłoszenia</h3>";
+    if(users[currentUser].role!=="uczen"){
+        html+=`<input id="newsText" placeholder="Nowe ogłoszenie"><button onclick="addNews()">Dodaj</button>`;
+    }
+    db.news.forEach(n=>html+=`<div class="card">${n}</div>`);
+    view.innerHTML=html;
+}
+
+function addNews(){
+    let n=document.getElementById("newsText").value;
+    if(!n) return;
+    db.news.push(n);
+    save();
+    showNews();
+}
+
+// MESSAGES
+function showMessages(){
+    let html="<h3>Wiadomości</h3>";
+    html+=`<input id="to" placeholder="Do (login)">
+    <input id="title" placeholder="Temat">
+    <textarea id="msg" placeholder="Treść"></textarea>
+    <button onclick="sendMsg()">Wyślij</button><hr>`;
+    db.messages.forEach(m=>{
+        if(m.to===currentUser||m.from===currentUser){
+            html+=`<div class="card"><b>${m.title}</b><br><small>${m.from} → ${m.to}</small><br>${m.text}</div>`;
+        }
+    });
+    db.notifications.forEach(n=>{if(n.to===currentUser)n.read=true;});
+    save();
+    updateNotifications();
+    view.innerHTML=html;
+}
+
+function sendMsg(){
+    let toVal=document.getElementById("to").value;
+    let titleVal=document.getElementById("title").value;
+    let msgVal=document.getElementById("msg").value;
+    if(!toVal||!titleVal||!msgVal) return alert("Wypełnij wszystkie pola");
+    db.messages.push({from:currentUser,to:toVal,title:titleVal,text:msgVal});
+    db.notifications.push({to:toVal,read:false});
+    save(); showMessages();
+}
+
+// ATTENDANCE
+function markAttendance(){
+    let s=document.getElementById("studentAtt").value;
+    if(!s) return;
+    if(!db.attendance[s]) db.attendance[s]=[];
+    db.attendance[s].push({date:new Date().toLocaleDateString(), present:true});
+    save();
+}
+
+function showAttendance(){
+    let arr=db.attendance[currentUser]||[];
+    let html="<h3>Obecności</h3>";
+    arr.forEach(a=>{
+        html+=`<div class="card" style="background:${a.present?'#c8e6c9':'#ffcdd2'}">${a.date}</div>`;
+    });
+    view.innerHTML=html;
+}
+
+// CALENDAR - Librus style
+function showCalendar(){
+    const daysOfWeek = ["Pon","Wt","Śr","Czw","Pt","Sob","Nd"];
+    const today = new Date();
+    const year = today.getFullYear();
+    const month = today.getMonth();
+    const firstDay = new Date(year, month, 1).getDay();
+    const lastDate = new Date(year, month+1, 0).getDate();
+
+    let html = "<h3>Kalendarz</h3><div style='display:flex;flex-wrap:wrap'>";
+
+    daysOfWeek.forEach(d=>{
+        html+=`<div style="width:14%;padding:5px;text-align:center;font-weight:bold;">${d}</div>`;
+    });
+
+    let startOffset = firstDay===0 ? 6 : firstDay-1;
+    for(let i=0;i<startOffset;i++) html+=`<div style="width:14%;padding:10px;background:#eee;"></div>`;
+
+    for(let i=1;i<=lastDate;i++){
+        const dateKey = `${year}-${month+1}-${i}`;
+        const day = new Date(year, month, i).getDay();
+        let bg = db.calendar[dateKey] ? "#bbdefb" : "white";
+        if(day===0 || day===6) bg="#eee";
+        html+=`<div onclick="openDay('${dateKey}')"
+            style="width:14%;padding:10px;margin:1px;text-align:center;cursor:pointer;background:${bg};border-radius:5px;">
+            ${i}</div>`;
+    }
+
+    html+="</div>";
+    view.innerHTML=html;
+}
+
+function openDay(dateKey){
+    let events = db.calendar[dateKey] || [];
+    let html=`<h3>${dateKey}</h3>
+        <input id="eventText" placeholder="Nowe wydarzenie">
+        <button onclick="addEvent('${dateKey}')">Dodaj</button>`;
+    events.forEach(e=>html+=`<div class="card">${e}</div>`);
+    view.innerHTML=html;
+}
+
+function addEvent(dateKey){
+    let val=document.getElementById("eventText").value;
+    if(!val) return;
+    if(!db.calendar[dateKey]) db.calendar[dateKey]=[];
+    db.calendar[dateKey].push(val);
+    save();
+    openDay(dateKey);
+}
+
+// ADMIN
+function showAdmin(){
+    if(users[currentUser].role!=="dyrektor"){view.innerHTML="<div class='card'>Brak dostępu</div>"; return;}
+    let html="<h3>Panel Dyrektora</h3>";
+    for(let u in db.users){
+        html+=`<div class='card'><b>${u}</b><br>`;
+        for(let s in db.users[u].grades) html+=`${s}: ${db.users[u].grades[s].join(", ")}<br>`;
+        html+="</div>";
+    }
+    view.innerHTML=html;
+}
+
+// NOTIFICATIONS
+function updateNotifications(){
+    let dot=document.getElementById("notifDot");
+    if(!dot) return;
+    let count=db.notifications.filter(n=>n.to===currentUser && !n.read).length;
+    dot.style.display=count>0?"inline":"none";
+}
+
+// SAVE
+function save(){ localStorage.setItem("db",JSON.stringify(db)); }
+
+</script>
+</body>
+</html>
